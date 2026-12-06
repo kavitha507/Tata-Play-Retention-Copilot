@@ -12,6 +12,7 @@ from sklearn.metrics import (
     classification_report
 )
 
+from sklearn.pipeline import Pipeline
 from preprocessing import create_preprocessor
 
 
@@ -45,20 +46,17 @@ X_train, X_val, y_train, y_val = train_test_split(
     random_state=42
 )
 
-# 4. Preprocess data
-preprocessor = create_preprocessor()
+# 4. Create preprocessing and model pipeline
+model = Pipeline([
+    ("preprocessor", create_preprocessor()),
+    ("model", LogisticRegression(max_iter=1000))
+])
 
-X_train_processed = preprocessor.fit_transform(X_train)
-X_val_processed = preprocessor.transform(X_val)
+# 5. Train pipeline using training data only
+model.fit(X_train, y_train)
 
-# 5. Create Logistic Regression model
-model = LogisticRegression(max_iter=1000)
-
-# 6. Train model
-model.fit(X_train_processed, y_train)
-
-# 7. Predict validation data
-y_pred = model.predict(X_val_processed)
+# 6. Predict validation data
+y_pred = model.predict(X_val)
 
 # 8. Evaluate model
 print("LOGISTIC REGRESSION - VALIDATION RESULTS")

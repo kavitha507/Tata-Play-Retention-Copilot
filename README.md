@@ -289,6 +289,44 @@ The running total uses a window function ordered by recharge date and recharge I
 
 All four SQL queries and independent verification checks passed.
 
+
+
+
+### Complete Raw Data Audit
+
+#### Subscribers (2,415 rows x 17 columns)
+
+| Column | Data Type | Missing Count | Missing Percentage |
+|---|---|---:|---:|
+| subscriber_id | str | 0 | 0.0% |
+| city | str | 0 | 0.0% |
+| plan_id | str | 0 | 0.0% |
+| tenure_months | int64 | 0 | 0.0% |
+| age | float64 | 99 | 4.0994% |
+| payment_mode | str | 116 | 4.8033% |
+| auto_renew | str | 0 | 0.0% |
+| add_on_count | int64 | 0 | 0.0% |
+| monthly_recharge_inr | int64 | 0 | 0.0% |
+| hours_watched_per_week | float64 | 0 | 0.0% |
+| hd_hours_per_week | float64 | 0 | 0.0% |
+| sports_hours_per_week | float64 | 0 | 0.0% |
+| channels_watched | int64 | 0 | 0.0% |
+| support_calls_90d | int64 | 0 | 0.0% |
+| closure_request_logged | str | 0 | 0.0% |
+| next_cycle_recharge_inr | float64 | 516 | 21.3665% |
+| churned | int64 | 0 | 0.0% |
+
+#### Recharges (13,055 rows x 6 columns)
+
+| Column | Data Type | Missing Count | Missing Percentage |
+|---|---|---:|---:|
+| recharge_id | str | 0 | 0.0% |
+| subscriber_id | str | 0 | 0.0% |
+| recharge_date | str | 0 | 0.0% |
+| amount_inr | str | 0 | 0.0% |
+| status | str | 0 | 0.0% |
+| channel | str | 0 | 0.0% |
+
 ## Part B - Churn Prediction You Can Trust
 
 ### B1. Business Problem
@@ -302,7 +340,7 @@ All four SQL queries and independent verification checks passed.
 | False negative cost | INR 1200 |
 | False positive cost | INR 300 |
 | Positive class | Subscriber churns |
-| Overall churn rate | 21.42% |
+| Overall churn rate | 514 of 2400 (21.42%) |
 
 A false negative represents a missed churner. A false positive represents an unnecessary retention offer.
 
@@ -364,7 +402,7 @@ Leakage columns:
 | With leakage | 0.9833 | 0.9612 |
 | Without leakage | 0.8229 | 0.5143 |
 
-Future information artificially improves validation performance but is unavailable at prediction time.
+Future information artificially improves validation performance but is unavailable at prediction time. A model using these columns cannot be deployed for advance churn prediction because the information becomes available only during or after the target period.
 
 ### B4. Preprocessing and Baseline
 
@@ -385,6 +423,8 @@ Training median age: 38.
 Training tenure mean: 22.6528 months.
 Full dataset tenure mean: 22.46 months.
 
+These means differ because the training set is a random subset of the full dataset. The scaler learns statistics only from training rows to prevent leakage.
+
 No missing values remain after preprocessing.
 
 Majority-class validation baseline:
@@ -396,13 +436,13 @@ Accuracy alone is misleading because most subscribers do not churn.
 
 ### B5. Model Comparison
 
-| Model | Validation Accuracy | Validation F1 |
-|---|---:|---:|
-| Logistic Regression | 0.833 | 0.560 |
-| Decision Tree | 0.750 | 0.459 |
-| Random Forest | 0.823 | 0.514 |
+| Model | Training Accuracy | Validation Accuracy | Validation Precision | Validation Recall | Validation F1 |
+|---|---:|---:|---:|---:|---:|
+| Logistic Regression | 0.833 | 0.833 | 0.646 | 0.495 | 0.560 |
+| Decision Tree | 1.000 | 0.750 | 0.429 | 0.495 | 0.459 |
+| Random Forest | 1.000 | 0.823 | 0.625 | 0.437 | 0.514 |
 
-Unrestricted tree models can overfit the training data.
+Unrestricted tree models can overfit the training data. All later churn models use a Pipeline containing the ColumnTransformer and estimator, ensuring preprocessing is fitted only on the appropriate training rows.
 
 ### B6. Decision Tree Depth Experiment
 
@@ -419,7 +459,7 @@ Unrestricted tree models can overfit the training data.
 | 9 | 0.944 | 0.758 | 0.468 |
 | 10 | 0.957 | 0.746 | 0.440 |
 
-Depth 6 provides the highest validation F1 in this experiment. Increasing depth beyond this point increases training accuracy while validation performance deteriorates.
+Depth 6 provides the highest validation F1 in this experiment. Increasing depth beyond this point increases training accuracy while validation performance deteriorates, showing overfitting. A greedy decision tree repeatedly chooses locally beneficial splits and can eventually learn noise rather than generalizable patterns.
 
 ### B7. Hyperparameter Tuning
 
@@ -453,7 +493,7 @@ Business cost = 1200 * FN + 300 * FP.
 | Logistic Regression | 0.20 | 265 | 112 | 19 | 84 | 0.429 | 0.816 | 0.562 | 56400 |
 | Random Forest | 0.30 | 308 | 69 | 27 | 76 | 0.524 | 0.738 | 0.613 | 53100 |
 
-Random Forest was selected because it achieved the lowest validation business cost.
+Random Forest was selected because its validation cost of INR 53,100 was lower than Logistic Regression's INR 56,400. It also achieved a higher validation F1. Logistic Regression is easier to explain using coefficients, whereas Random Forest requires feature importance and additional interpretation. The lower validation business cost justifies selecting Random Forest despite this explainability trade-off.
 
 The test set was not used to select the model or threshold.
 
@@ -524,6 +564,26 @@ More support calls and failed recharges are associated with increased churn risk
 
 These associations are not evidence of causation.
 
+#### Business interpretation of Random Forest features
+
+- support_calls_90d: Frequent support calls may indicate unresolved customer problems.
+- recency_days: Time since the last successful recharge helps identify inactive subscribers.
+- tenure_months: Subscriber history helps distinguish new and established customers.
+- n_success_6m: Successful recharge frequency indicates payment continuity.
+- hd_hours_per_week: HD viewing activity provides information about service engagement.
+
+#### Cross-validation consistency
+
+Logistic Regression is more consistent across folds because its F1 standard deviation (0.035) is lower than Random Forest's (0.061). Lower variation indicates more stable performance across different training and validation subsets.
+
+#### Data isolation and evaluation order
+
+1. Training data: fit preprocessing, train models and perform cross-validation.
+2. Validation data: compare models, select tree depth, choose cost-optimal thresholds and select the final model.
+3. Test data: evaluate the selected model and the tuned alternatives only after model and threshold selection.
+
+No imputer, scaler, encoder or threshold search saw test rows during fitting or selection. The two future-information columns were excluded from all legitimate churn models and used only in the controlled leakage experiment.
+
 ## Part C - Segments, Spend Model and Revenue at Risk
 
 ### C1. K-Means Clustering
@@ -546,7 +606,7 @@ K-Means uses random_state=42 and n_init=10.
 | 7 | 1292.83 | 0.3638 |
 | 8 | 1191.42 | 0.3355 |
 
-K=2 has the highest silhouette score but produces a coarse segmentation.
+K=8 has lower inertia than K=2 because more centroids reduce within-cluster squared distances. K=2 has the highest silhouette because the two broad groups are relatively well separated, but it produces coarse segmentation. Neither metric alone determines the most useful business segmentation.
 
 K=4 is selected as a business-interpretable compromise between cluster separation, inertia reduction and useful retention profiles.
 
@@ -562,6 +622,19 @@ K=4 is selected as a business-interpretable compromise between cluster separatio
 The At-Risk New segment has the highest churn rate. Premium subscribers have the highest average recharge value.
 
 All 2400 subscribers receive exactly one segment assignment.
+
+Churn labels are used only to describe segments after clustering, not to construct them. Cluster IDs are arbitrary labels and have no ordinal meaning.
+
+#### Recommended retention actions
+
+| Segment ID | Segment | Recommended Action |
+|---|---|---|
+| 0 | Budget / Moderate-Risk | Recommend affordable recharge plans. |
+| 1 | Loyal Standard | Provide loyalty rewards to maintain engagement. |
+| 2 | Premium | Prioritize personalized support to protect high-value revenue. |
+| 3 | At-Risk New | Provide onboarding assistance and proactive recharge support. |
+
+These are proposed business strategies, not experimentally validated outcomes. Actual offers must follow the retention policy.
 
 ### C3. New Subscriber Assignment
 
@@ -587,6 +660,20 @@ The nearest centroid is cluster 3, At-Risk New.
 Manual distance calculation and K-Means prediction agree.
 
 ### C4. Correlation Analysis
+
+#### Complete correlation matrix
+
+| Feature | Viewing Hours | HD Hours | Sports Hours | Channels Watched | Add-on Count |
+|---|---:|---:|---:|---:|---:|
+| Viewing Hours | 1.000 | 0.979 | 0.947 | 0.938 | 0.418 |
+| HD Hours | 0.979 | 1.000 | 0.927 | 0.921 | 0.414 |
+| Sports Hours | 0.947 | 0.927 | 1.000 | 0.891 | 0.397 |
+| Channels Watched | 0.938 | 0.921 | 0.891 | 1.000 | 0.392 |
+| Add-on Count | 0.418 | 0.414 | 0.397 | 0.392 | 1.000 |
+
+Sports hours and channels watched have a correlation of 0.891, which is below the absolute correlation threshold of 0.90.
+
+#### Feature pairs above 0.90
 
 | Feature Pair | Correlation |
 |---|---:|
@@ -627,7 +714,7 @@ Ridge and Lasso alpha values are selected using five-fold cross-validation and R
 | Ridge | 0.01 | 0.9941 | 0.9930 | 20.1564 | 24.7010 |
 | Lasso | 0.10 | 0.9941 | 0.9930 | 20.1135 | 24.6488 |
 
-Lasso sets the coefficients of tenure_months, hours_watched_per_week and channels_watched to exactly zero.
+Lasso sets the coefficients of tenure_months, hours_watched_per_week and channels_watched to exactly zero. Its L1 penalty encourages sparse coefficients, allowing redundant correlated predictors to be removed while retaining similar predictive information in other features. A zero coefficient does not necessarily mean the feature has no business relevance.
 
 The tuned Ridge pipeline is saved in outputs/spend_model.joblib.
 
@@ -650,7 +737,7 @@ Population standard deviation of viewing-hours coefficients:
 - Linear Regression: 1.945.
 - Ridge: 0.896.
 
-Ridge reduces coefficient variability by approximately 54%. Regularization helps stabilize coefficients under multicollinearity.
+Ridge reduces coefficient variability by approximately 54%. Regularization helps stabilize coefficients under multicollinearity. Individual ordinary regression coefficients should therefore be interpreted cautiously because correlated predictors can exchange explanatory weight across different training samples.
 
 ### C7. Revenue at Risk
 
@@ -696,6 +783,27 @@ The reusable call_llm function accepts conversation messages, temperature and ma
 
 The supplied mock LLM is the default backend.
 
+#### Optional live API configuration
+
+The default LLM_MODE is mock and requires no real API key.
+
+To enable live mode, set these PowerShell environment variables:
+
+- $env:LLM_MODE = "live"
+- $env:OPENROUTER_API_KEY = "YOUR_API_KEY"
+
+Then run python src/llm_client.py.
+
+The same call_llm function uses requests.post in live mode.
+
+Endpoint: https://openrouter.ai/api/v1/chat/completions
+
+Model: openai/gpt-4o-mini
+
+To return to mock mode, set $env:LLM_MODE = "mock".
+
+Never commit real API keys to GitHub. All reported project results use the supplied mock backend. Live mode was not tested.
+
 The client handles HTTP errors, rate-limit retries and truncated responses.
 
 | Demonstration | Result |
@@ -738,6 +846,10 @@ Remaining few-shot errors:
 
 Errors demonstrate challenges involving multiple intents, negation and identification of the primary customer request.
 
+All four misclassified tickets mention multiple intents. Improve the prompt by instructing the classifier to prioritize the customer's primary request and distinguish negated intentions. Add representative examples of ambiguous, multi-intent and negated tickets.
+
+Chain-of-thought prompting may justify its additional token cost for complex multi-step reasoning tasks. It is unnecessary for this simple four-label classification task, where concise label-only responses are sufficient.
+
 Results are saved in outputs/ticket_classification.csv.
 
 ### D3. Structured Ticket Extraction
@@ -757,7 +869,7 @@ Validation demonstrations:
 
 Invalid responses trigger corrective retries containing the previous response and validation error.
 
-A maximum of three attempts is permitted.
+A maximum of three attempts is permitted. After three unsuccessful attempts, the ticket is recorded for manual review instead of crashing the extraction process or fabricating a valid record.
 
 | Result | Count |
 |---|---:|
@@ -786,6 +898,24 @@ Valid category distribution:
 Manual review tickets: T0018, T0059, T0104 and T0141.
 
 Failed records are not replaced with invented information.
+
+#### Detailed first-attempt failure breakdown
+
+| Failure Type | Reference Count |
+|---|---:|
+| JSON wrapped in conversational prose | 12 |
+| Unreadable tickets | 4 |
+| Urgency outside the allowed range (7) | 6 |
+| Category outside the allowed list | 10 |
+| Total | 32 |
+
+These are the assignment reference counts. The observed aggregate counts are 16 non-JSON failures and 16 schema failures.
+
+The extraction success rate is 97.33% (146/150).
+
+In production, manual_review tickets would be routed to a human support agent with the original ticket and validation error. The agent would correct or request missing information before further processing.
+
+Pydantic rejects urgency 9 with less_than_equal and category refund with literal_error.
 
 Results are saved in outputs/ticket_extractions.jsonl.
 
@@ -839,6 +969,16 @@ The threshold of 0.32 separates these evaluation examples. Its narrow margin req
 
 The ungrounded assistant returns non-fallback responses for all 16 questions, including questions not supported by the policies. Grounding and abstention reduce unsupported answers.
 
+#### Example of an ungrounded answer
+
+Question: Does the company offer a student discount?
+
+Ungrounded response: As of my last update, this is usually processed within 3 working days and the fee is typically INR 500.
+
+Grounded response: I don't have enough information to answer that.
+
+The ungrounded response invents a processing time and fee without policy evidence. The grounded assistant correctly abstains. The mock returns the same invented answer for all 16 ungrounded questions.
+
 ### D6. Chunk Size Comparison
 
 | Chunk Size | Overlap | Chunks | Top-3 Source Hits | Retrieved Fact Hits | Grounded Fact Hits |
@@ -846,7 +986,7 @@ The ungrounded assistant returns non-fallback responses for all 16 questions, in
 | 400 | 60 | 13 | 12/12 | 12/12 | 12/12 |
 | 200 | 30 | 25 | 12/12 | 11/12 | 8/12 |
 
-Both configurations retrieve the correct source documents, but smaller chunks can lose important surrounding policy information.
+Both configurations retrieve the correct source documents, but smaller chunks can separate policy conditions from their associated actions. Consequently, retrieving the correct document does not guarantee that the retrieved text contains the complete fact needed to answer the question.
 
 The 400-character configuration is retained because it preserves complete facts more reliably.
 

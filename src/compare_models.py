@@ -13,6 +13,7 @@ from sklearn.metrics import (
     f1_score
 )
 
+from sklearn.pipeline import Pipeline
 from preprocessing import create_preprocessor
 
 
@@ -46,12 +47,6 @@ X_train, X_val, y_train, y_val = train_test_split(
     random_state=42
 )
 
-# 4. Preprocess
-preprocessor = create_preprocessor()
-
-X_train_processed = preprocessor.fit_transform(X_train)
-X_val_processed = preprocessor.transform(X_val)
-
 # 5. Define models
 models = {
     "Logistic Regression": LogisticRegression(max_iter=1000),
@@ -72,13 +67,18 @@ print("=" * 65)
 
 for name, model in models.items():
 
-    model.fit(X_train_processed, y_train)
+    model = Pipeline([
+        ("preprocessor", create_preprocessor()),
+        ("model", model)
+    ])
+
+    model.fit(X_train, y_train)
 
     # Training predictions
-    train_pred = model.predict(X_train_processed)
+    train_pred = model.predict(X_train)
 
     # Validation predictions
-    val_pred = model.predict(X_val_processed)
+    val_pred = model.predict(X_val)
 
     print(f"\n{name}")
     print("-" * 40)
