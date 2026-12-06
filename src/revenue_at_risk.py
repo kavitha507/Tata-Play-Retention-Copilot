@@ -1,10 +1,9 @@
+﻿"""Calculate revenue at risk for the churn-model test subscribers."""
 
 import pandas as pd
+import numpy as np
 import joblib
 
-from sklearn.model_selection import train_test_split
-
-# 1. Load required files
 df = pd.read_csv("outputs/churn_features.csv")
 scores = pd.read_csv("outputs/test_scores.csv")
 segments = pd.read_csv("outputs/segments.csv")
@@ -12,87 +11,64 @@ segments = pd.read_csv("outputs/segments.csv")
 churn_model = joblib.load("outputs/churn_model.joblib")
 spend_model = joblib.load("outputs/spend_model.joblib")
 
-# 2. Recreate the original churn-model test set
-_, test_df = train_test_split(
-    df,
-    test_size=0.20,
-    stratify=df["churned"],
-    random_state=42
-)
+# Use exactly the 480 test subscribers from Part B
+assert len(scores) == 480
+assert scores["subscriber_id"].is_unique
 
-# 3. Prepare spend-model features
-spend_features = [
-    "tenure_months",
-    "monthly_recharge_inr",
-    "add_on_count",
-    "hours_watched_per_week",
-    "hd_hours_per_week",
-    "sports_hours_per_week",
-    "channels_watched"
-]
-
-# 4. Predict next-cycle recharge
-predicted_recharge = spend_model.predict(
-    test_df[spend_features]
-)
-
-test_df = test_df.copy()
-test_df["predicted_next_recharge_inr"] = predicted_recharge
-
-# 5. Attach saved churn probabilities
-test_df = test_df.merge(
-    scores[["subscriber_id", "churn_probability"]],
+test_df = scores.merge(
+    df.drop(columns=["churned"]),
     on="subscriber_id",
     how="left",
-    validate="one_to_one"
+    validate="one_to_one",
+    indicator=True
 )
 
-# 6. Verify churn probabilities using the saved churn model
-X_test = test_df.drop(
-    columns=[
-        "subscriber_id",
-        "churned",
-        "closure_request_logged",
-        "next_cycle_recharge_inr",
-        "predicted_next_recharge_inr"
-    ]
+assert test_df["_merge"].eq("both").all()
+test_df = test_df.drop(columns="_merge")
+
+# Use the exact features expected by the saved models
+churn_features = list(churn_model.feature_names_in_)
+spend_features = list(spend_model.feature_names_in_)
+
+# Verify churn probabilities
+verified_probabilities = churn_model.predict_proba(
+    test_df[churn_features]
+)[:, 1]
+
+assert np.allclose(
+    verified_probabilities,
+    test_df["churn_probability"].values,
+    atol=1e-12,
+    rtol=0
 )
 
-verified_probabilities = churn_model.predict_proba(X_test)[:, 1]
+print("Churn probability verification: PASSED")
 
-assert (
-    (test_df["churn_probability"] - verified_probabilities)
-    .abs()
-    .max() < 1e-4
-), "Churn probabilities do not match the saved model!"
+# Predict next-cycle recharge
+test_df["predicted_next_recharge_inr"] = (
+    spend_model.predict(test_df[spend_features])
+)
 
-# 7. Calculate revenue at risk
+# Calculate revenue at risk
 test_df["revenue_at_risk_inr"] = (
     test_df["churn_probability"]
     * test_df["predicted_next_recharge_inr"]
 )
 
-# 8. Add customer segment names
-segment_names = {
-    0: "Budget / Moderate-Risk",
-    1: "Loyal Standard",
-    2: "Premium",
-    3: "At-Risk New"
-}
-
+# Read actual segment names
 test_df = test_df.merge(
-    segments[["subscriber_id", "segment_id"]],
+    segments[["subscriber_id", "segment_name"]],
     on="subscriber_id",
     how="left",
     validate="one_to_one"
 )
 
-test_df["segment_name"] = test_df["segment_id"].map(segment_names)
+assert test_df["segment_name"].notna().all()
 
-# 9. Select top 15 subscribers
+# Select top 15 subscribers
 priority = test_df.sort_values(
-    "revenue_at_risk_inr",
-    ascending=False
+    ["revenue_at_risk_inr", "subscriber_id"],
+    ascending=[False, True]
 ).head(15)
 
 output_columns = [
@@ -106,26 +82,30 @@ output_columns = [
 
 priority = priority[output_columns].copy()
 
-# 10. Save results
+assert len(priority) == 15
+
+churned_count = int(priority["churned"].sum())
+
+print("\nREVENUE AT RISK ANALYSIS")
+print("Test subscribers:", len(test_df))
+print("Priority subscribers:", len(priority))
+print("Churned subscribers in top 15:", churned_count)
+
+print("\nTOP 15 RETENTION PRIORITY SUBSCRIBERS")
+print(priority.round(4).to_string(index=False))
+
+print(
+    "\nTotal estimated revenue at risk (INR):",
+    round(priority["revenue_at_risk_inr"].sum(), 2)
+)
+
+assert churned_count >= 9, "Acceptance criterion failed"
+
 priority.to_csv(
     "outputs/retention_priority.csv",
     index=False
 )
 
-print("\nREVENUE AT RISK ANALYSIS")
-print("Test subscribers:", len(test_df))
-print("Priority subscribers:", len(priority))
-print(
-    "Churned subscribers in top 15:",
-    int(priority["churned"].sum())
-)
-
-print("\nTOP 15 RETENTION PRIORITY SUBSCRIBERS")
-print(priority.round(2).to_string(index=False))
-
-print(
-    "\nTotal estimated revenue at risk (top 15): INR",
-    round(priority["revenue_at_risk_inr"].sum(), 2)
-)
-
-print("\nSaved: outputs/retention_priority.csv")
+print("\nAcceptance criterion: PASSED")
+print("Saved: outputs/retention_priority.csv")
+print("REVENUE AT RISK COMPLETED.")

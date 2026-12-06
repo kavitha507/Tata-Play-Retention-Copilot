@@ -1,26 +1,79 @@
+﻿"""Audit the raw subscriber and recharge datasets."""
 
 import pandas as pd
+from pathlib import Path
 
-# Create sample customer data
-data = {
-    "Customer_ID": [101, 102, 103, 104, 105],
-    "Monthly_Bill": [350, 500, 250, 600, 450],
-    "Months_Subscribed": [12, 3, 24, 2, 18],
-    "Complaints": [0, 3, 0, 4, 1],
-    "Churn": [0, 1, 0, 1, 0]
-}
+subscribers = pd.read_csv("data/raw/subscribers.csv")
+recharges = pd.read_csv("data/raw/recharges.csv")
 
-# Convert dictionary into DataFrame
-df = pd.DataFrame(data)
+Path("outputs").mkdir(exist_ok=True)
 
-# Display customer data
-print("TATA PLAY CUSTOMER DATA")
-print(df)
+for name, df in [
+    ("subscribers", subscribers),
+    ("recharges", recharges)
+]:
+    audit = pd.DataFrame({
+        "column": df.columns,
+        "data_type": df.dtypes.astype(str).values,
+        "missing_count": df.isna().sum().values,
+        "missing_percent": (
+            df.isna().mean() * 100
+        ).round(4).values
+    })
 
-# Display dataset information
-print("\nDataset Information:")
-print(df.info())
+    print(f"\nRAW {name.upper()} AUDIT")
+    print("Shape:", df.shape)
+    print(audit.to_string(index=False))
 
-# Display basic statistics
-print("\nStatistical Summary:")
-print(df.describe())
+    audit.to_csv(
+        f"outputs/raw_{name}_audit.csv",
+        index=False
+    )
+
+print("\nSUBSCRIBER QUALITY CHECKS")
+
+print("Total rows:", len(subscribers))
+print("Exact duplicates:", subscribers.duplicated().sum())
+print("Distinct subscriber IDs:",
+      subscribers["subscriber_id"].nunique())
+
+age = pd.to_numeric(subscribers["age"], errors="coerce")
+
+print("Blank age:", subscribers["age"].isna().sum())
+print("Invalid age:", ((age < 10) | (age > 100)).sum())
+
+print("Blank payment mode:",
+      subscribers["payment_mode"].isna().sum())
+
+print("Raw city spellings:",
+      subscribers["city"].nunique())
+
+print("Raw auto-renew spellings:",
+      subscribers["auto_renew"].nunique())
+
+print("Blank next-cycle recharge:",
+      subscribers["next_cycle_recharge_inr"].isna().sum())
+
+print("\nRECHARGE QUALITY CHECKS")
+
+print("Total rows:", len(recharges))
+print("Exact duplicates:", recharges.duplicated().sum())
+print("Distinct recharge IDs:",
+      recharges["recharge_id"].nunique())
+
+amount = pd.to_numeric(
+    recharges["amount_inr"],
+    errors="coerce"
+)
+
+print("Non-numeric amounts:", amount.isna().sum())
+
+print("Raw status spellings:",
+      recharges["status"].nunique())
+
+print("Orphan recharge rows:",
+      (~recharges["subscriber_id"].isin(
+          subscribers["subscriber_id"]
+      )).sum())
+
+print("\nRAW DATA AUDIT COMPLETED.")

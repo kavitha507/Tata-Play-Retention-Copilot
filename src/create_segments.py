@@ -1,4 +1,4 @@
-
+﻿
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans
@@ -42,8 +42,23 @@ profiles["churn_rate"] = profiles["churn_rate"] * 100
 print("\nCUSTOMER SEGMENT PROFILES")
 print(profiles.round(2).to_string(index=False))
 
+# Assign business names based on cluster profiles
+segment_names = {
+    0: "Budget / Moderate-Risk",
+    1: "Loyal Standard",
+    2: "Premium",
+    3: "At-Risk New"
+}
+
+df["segment_name"] = df["segment_id"].map(segment_names)
+profiles["segment_name"] = profiles["segment_id"].map(segment_names)
+
+assert df["segment_name"].notna().all()
+assert len(df) == 2400
+assert df["subscriber_id"].is_unique
+
 # Save subscriber-level segment assignments
-df[["subscriber_id", "segment_id"]].to_csv(
+df[["subscriber_id", "segment_id", "segment_name"]].to_csv(
     "outputs/segments.csv",
     index=False
 )
@@ -56,3 +71,4 @@ profiles.to_csv(
 
 print("\nSaved: outputs/segments.csv")
 print("Saved: outputs/segment_profiles.csv")
+

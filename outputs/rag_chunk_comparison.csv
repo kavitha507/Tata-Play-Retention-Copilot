@@ -1,3 +1,3 @@
-chunk_size,overlap,total_chunks,top3_hits,answerable_questions,top3_accuracy
-400,60,14,12,12,1.0
-200,30,25,12,12,1.0
+chunk_size,overlap,total_chunks,top3_hits,top3_fact_hits,grounded_fact_hits,answerable_questions,top3_accuracy
+400,60,13,12,12,12,12,1.0
+200,30,25,12,11,8,12,1.0

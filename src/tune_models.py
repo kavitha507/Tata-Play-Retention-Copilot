@@ -1,4 +1,4 @@
-
+﻿
 import pandas as pd
 
 from sklearn.model_selection import (
@@ -74,6 +74,7 @@ lr_search.fit(X_train, y_train)
 print("\nLOGISTIC REGRESSION RESULTS")
 print("Best parameters:", lr_search.best_params_)
 print("Best CV F1:", round(lr_search.best_score_, 3))
+print("CV F1 Std:", round(lr_search.cv_results_["std_test_score"][lr_search.best_index_], 3))
 
 
 # 5. Random Forest pipeline
@@ -83,9 +84,9 @@ rf_pipeline = Pipeline([
 ])
 
 rf_parameters = {
-    "model__n_estimators": [100, 200, 300],
-    "model__max_depth": [5, 8, None],
-    "model__max_features": [3, 5, 7, 9, "sqrt"]
+    "model__n_estimators": [50, 100, 150],
+    "model__max_depth": [3, 4, 5, 6, 8],
+    "model__max_features": [3, 4, 5]
 }
 
 rf_search = GridSearchCV(
@@ -102,6 +103,9 @@ rf_search.fit(X_train, y_train)
 print("\nRANDOM FOREST RESULTS")
 print("Best parameters:", rf_search.best_params_)
 print("Best CV F1:", round(rf_search.best_score_, 3))
+print("CV F1 Std:", round(rf_search.cv_results_["std_test_score"][rf_search.best_index_], 3))
+print("Parameter combinations:", len(rf_search.cv_results_["params"]))
+print("Total CV fits:", len(rf_search.cv_results_["params"]) * 5)
 
 
 # 6. Save tuning results
@@ -123,3 +127,4 @@ results.to_csv("outputs/grid_search_results.csv", index=False)
 print("\nSaved: outputs/grid_search_results.csv")
 print("\nValidation and test data were not used in GridSearchCV.")
 print("Test data was not used.")
+

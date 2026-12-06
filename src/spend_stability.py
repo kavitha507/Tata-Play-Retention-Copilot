@@ -1,4 +1,4 @@
-
+﻿
 import pandas as pd
 import numpy as np
 
@@ -16,7 +16,7 @@ active = df[df["churned"] == 0].copy()
 features = [
     "tenure_months",
     "monthly_recharge_inr",
-    "add_on_count",
+    "support_calls_90d",
     "hours_watched_per_week",
     "hd_hours_per_week",
     "sports_hours_per_week",
@@ -43,12 +43,8 @@ results = []
 # Repeat experiment using five different 80% samples
 for seed in range(5):
 
-    X_sample, _, y_sample, _ = train_test_split(
-        X_train,
-        y_train,
-        train_size=0.80,
-        random_state=seed
-    )
+    X_sample = X_train.sample(frac=0.8, random_state=seed)
+    y_sample = y_train.loc[X_sample.index]
 
     for name, estimator in models.items():
 
@@ -94,3 +90,4 @@ results_df.to_csv(
 )
 
 print("\nSaved: outputs/spend_stability.csv")
+

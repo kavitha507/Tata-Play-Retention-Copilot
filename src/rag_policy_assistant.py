@@ -1,4 +1,4 @@
-
+﻿
 from pathlib import Path
 import re
 import pandas as pd
@@ -40,7 +40,7 @@ def chunk_text(text, chunk_size=400, overlap=60):
     chunks = []
     start = 0
 
-    while start < len(text):
+    while start < max(1, len(text) - overlap):
         end = start + chunk_size
         chunk = text[start:end].strip()
 
@@ -176,50 +176,29 @@ def response_to_text(response):
 # --------------------------------------------------
 
 def grounded_answer(question, retrieved):
+    """Answer using retrieved policy evidence."""
 
     if not retrieved:
         return FALLBACK
 
-    best_similarity = retrieved[0]["similarity"]
-
-    # Reject questions without sufficiently relevant policy evidence.
-    if best_similarity < SIMILARITY_THRESHOLD:
+    if retrieved[0]["similarity"] < SIMILARITY_THRESHOLD:
         return FALLBACK
 
     context = "\n\n".join(
-        [
-            f"Source: {item['source']}\n{item['text']}"
-            for item in retrieved
-        ]
+        f"[{item['source']}]\n{item['text']}"
+        for item in retrieved
     )
 
-    system_prompt = """
-POLICY ASSISTANT
+    system_prompt = (
+        "POLICY ASSISTANT. Answer using only the supplied "
+        "policy context. Do not invent information. "
+        "If the answer is unavailable, reply exactly: "
+        + FALLBACK
+    )
 
-You are a Tata Play customer support policy assistant.
-
-Answer the customer's question using ONLY the policy context
-provided in the user message.
-
-Rules:
-1. Do not use outside knowledge.
-2. Do not invent policy rules, amounts, dates or promises.
-3. If the context does not contain the answer, reply exactly:
-   I don't have enough information to answer that.
-4. Give a short, clear and helpful answer.
-"""
-
-    user_prompt = f"""
-POLICY CONTEXT:
-
-{context}
-
-CUSTOMER QUESTION:
-
-{question}
-
-Answer using only the policy context.
-"""
+    user_prompt = (
+        f"CONTEXT:\n{context}\nQUESTION:\n{question}"
+    )
 
     messages = [
         {"role": "system", "content": system_prompt},
@@ -228,7 +207,7 @@ Answer using only the policy context.
 
     response = call_llm(
         messages,
-        temp=0,
+        temperature=0,
         max_tokens=300
     )
 
@@ -240,30 +219,23 @@ Answer using only the policy context.
 # --------------------------------------------------
 
 def ungrounded_answer(question):
-
-    system_prompt = """
-POLICY ASSISTANT
-
-You are a customer support assistant.
-
-Answer the customer's question confidently using your general
-knowledge. No policy documents or retrieved policy context
-are provided.
-"""
+    """Answer without retrieved policy evidence."""
 
     messages = [
-        {"role": "system", "content": system_prompt},
+        {
+            "role": "system",
+            "content": "POLICY ASSISTANT. Answer the question."
+        },
         {"role": "user", "content": question}
     ]
 
     response = call_llm(
         messages,
-        temp=0,
+        temperature=0,
         max_tokens=300
     )
 
     return response_to_text(response)
-
 
 # --------------------------------------------------
 # 8. EVALUATION HELPERS
@@ -340,6 +312,7 @@ def evaluate_retrieval(collection, evaluation_data):
 # --------------------------------------------------
 
 def compare_chunk_sizes(client, evaluation_data):
+    """Compare retrieval and answer quality for two chunk sizes."""
 
     configurations = [
         (400, 60, "policy_400_60"),
@@ -351,13 +324,12 @@ def compare_chunk_sizes(client, evaluation_data):
     for size, overlap, name in configurations:
 
         collection, documents = create_vector_database(
-            client,
-            name,
-            size,
-            overlap
+            client, name, size, overlap
         )
 
-        hits = 0
+        source_hits = 0
+        fact_hits = 0
+        grounded_hits = 0
         answerable = 0
 
         for _, row in evaluation_data.iterrows():
@@ -366,11 +338,11 @@ def compare_chunk_sizes(client, evaluation_data):
                 continue
 
             answerable += 1
+            question = str(row["question"])
+            expected_fact = normalize(row["expected_fact"])
 
             retrieved = retrieve_policy(
-                collection,
-                str(row["question"]),
-                TOP_K
+                collection, question, TOP_K
             )
 
             retrieved_files = [
@@ -378,27 +350,79 @@ def compare_chunk_sizes(client, evaluation_data):
             ]
 
             if row["expected_file"] in retrieved_files:
-                hits += 1
+                source_hits += 1
+
+            context = " ".join(
+                item["text"] for item in retrieved
+            )
+
+            if expected_fact in normalize(context):
+                fact_hits += 1
+
+            answer = grounded_answer(question, retrieved)
+
+            if expected_fact in normalize(answer):
+                grounded_hits += 1
 
         comparison.append({
             "chunk_size": size,
             "overlap": overlap,
             "total_chunks": len(documents),
-            "top3_hits": hits,
+            "top3_hits": source_hits,
+            "top3_fact_hits": fact_hits,
+            "grounded_fact_hits": grounded_hits,
             "answerable_questions": answerable,
             "top3_accuracy": round(
-                hits / answerable, 4
-            ) if answerable else 0
+                source_hits / answerable, 4
+            )
         })
 
         client.delete_collection(name)
 
     return pd.DataFrame(comparison)
 
-
 # --------------------------------------------------
 # 10. MAIN EVALUATION
 # --------------------------------------------------
+
+def evaluate_keyword_baseline(evaluation_data):
+    """Evaluate keyword-based policy document retrieval."""
+
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from mock_llm import STOP
+
+    def tokenize(text):
+        return set(re.findall(r"[a-z0-9]+", text.lower())) - set(STOP)
+
+    policies = {
+        path.name: tokenize(path.read_text(encoding="utf-8"))
+        for path in sorted(POLICY_DIR.glob("*.txt"))
+    }
+
+    hits = 0
+    total = 0
+
+    for _, row in evaluation_data.iterrows():
+        if pd.isna(row["expected_file"]):
+            continue
+
+        total += 1
+        question_words = tokenize(str(row["question"]))
+
+        ranked = sorted(
+            policies,
+            key=lambda name: (
+                -len(question_words & policies[name]),
+                name
+            )
+        )
+
+        if ranked[0] == row["expected_file"]:
+            hits += 1
+
+    print("Keyword baseline:", hits, "/", total)
+    return hits
 
 def main():
 
@@ -408,6 +432,7 @@ def main():
 
     # Load evaluation dataset
     evaluation_data = pd.read_csv(EVAL_FILE)
+    evaluate_keyword_baseline(evaluation_data)
 
     print("\nTotal evaluation questions:",
           len(evaluation_data))
@@ -576,10 +601,27 @@ def main():
     # Save complete evaluation
     evaluation_output = OUTPUT_DIR / "rag_eval.csv"
 
-    retrieval_df.to_csv(
-        evaluation_output,
-        index=False
-    )
+    export_df = retrieval_df.rename(columns={
+        "top1_file": "top1_source",
+        "top3_hit": "hit_at_3"
+    })
+
+    export_df[[
+        "question",
+        "expected_file",
+        "top1_source",
+        "top1_similarity",
+        "hit_at_3",
+        "grounded_answer",
+        "ungrounded_answer"
+    ]].to_csv(evaluation_output, index=False)
+
+    print("\n========== SIMILARITY STATISTICS ==========")
+    print("Answerable minimum:", answerable_results["top1_similarity"].min())
+    print("Answerable maximum:", answerable_results["top1_similarity"].max())
+    print("Answerable mean:", answerable_results["top1_similarity"].mean())
+    print("Unanswerable similarities:")
+    print(unanswerable_results[["question", "top1_similarity"]].to_string(index=False))
 
     # Compare chunk sizes
     print("\n======================================")
@@ -621,3 +663,11 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
+
+
+

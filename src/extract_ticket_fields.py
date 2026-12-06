@@ -1,4 +1,4 @@
-
+﻿
 import sys
 import json
 from pathlib import Path
@@ -60,7 +60,7 @@ parser = PydanticOutputParser(
 # 4. Create LangChain prompt
 # --------------------------------------------------
 
-prompt = ChatPromptTemplate.from_messages([
+base_prompt = ChatPromptTemplate.from_messages([
     (
         "system",
         """TICKET EXTRACTOR
@@ -126,7 +126,7 @@ def mock_chat_model(messages):
 
     return call_llm(
         message_list,
-        temp=0,
+        temperature=0,
         max_tokens=300
     )
 
@@ -135,9 +135,13 @@ def mock_chat_model(messages):
 # 6. Build LangChain pipeline
 # --------------------------------------------------
 
+prompt = base_prompt.partial(
+    format_instructions=parser.get_format_instructions()
+)
+
 model = RunnableLambda(mock_chat_model)
 
-chain = prompt | model | StrOutputParser()
+chain = prompt | model | parser
 
 
 # --------------------------------------------------
@@ -174,67 +178,74 @@ def convert_messages(messages):
 # 8. Extract and validate one ticket
 # --------------------------------------------------
 
+first_attempt_failures = {
+    "non_json": 0,
+    "schema_error": 0
+}
+
+
 def extract_ticket(ticket_text):
+    """Extract ticket fields with up to two validation retries."""
 
-    messages = prompt.format_messages(
-        ticket=ticket_text,
-        format_instructions=parser.get_format_instructions()
-    )
-
+    messages = prompt.format_messages(ticket=ticket_text)
     api_messages = convert_messages(messages)
+    raw_response = {}
 
-    # Initial attempt + one retry
-    for attempt in range(2):
+    def capture_response(prompt_value):
+        """Capture the raw response before Pydantic validation."""
+        response = mock_chat_model(prompt_value)
+        raw_response["text"] = response
+        return response
 
-        response = call_llm(
-            api_messages,
-            temp=0,
-            max_tokens=300
-        )
+    first_chain = prompt | RunnableLambda(capture_response) | parser
 
+    for attempt in range(3):
         try:
-
-            extracted = parser.parse(response)
+            if attempt == 0:
+                extracted = first_chain.invoke({
+                    "ticket": ticket_text
+                })
+            else:
+                response = call_llm(
+                    api_messages,
+                    temperature=0,
+                    max_tokens=300
+                )
+                raw_response["text"] = response
+                extracted = parser.parse(response)
 
             return {
-                "data": extracted.model_dump(),
-                "status": (
-                    "first_try"
-                    if attempt == 0
-                    else "retry_success"
-                ),
+                "data": json.loads(extracted.model_dump_json()),
+                "status": "first_try" if attempt == 0 else "retry_success",
                 "attempts": attempt + 1
             }
 
         except (OutputParserException, ValidationError, ValueError) as error:
+            response = raw_response["text"]
 
             if attempt == 0:
+                try:
+                    json.loads(response)
+                    first_attempt_failures["schema_error"] += 1
+                except json.JSONDecodeError:
+                    first_attempt_failures["non_json"] += 1
 
-                # Add the invalid response to conversation
+            if attempt < 2:
                 api_messages.append({
                     "role": "assistant",
                     "content": response
                 })
 
-                # Ask LLM to correct its response
                 api_messages.append({
                     "role": "user",
-                    "content": (
-                        "VALIDATION ERROR: "
-                        f"{str(error)}. "
-                        "Please correct the previous response. "
-                        "Return only valid JSON."
-                    )
+                    "content": "VALIDATION ERROR: " + str(error)
                 })
-
             else:
-
                 return {
                     "data": None,
                     "status": "manual_review",
-                    "attempts": 2
+                    "attempts": attempt + 1
                 }
-
 
 # --------------------------------------------------
 # 9. Load ticket dataset
@@ -362,11 +373,22 @@ print(
 output_dir = PROJECT_ROOT / "outputs"
 output_dir.mkdir(exist_ok=True)
 
-output_file = output_dir / "ticket_extraction.jsonl"
+output_file = output_dir / "ticket_extractions.jsonl"
 
 with open(output_file, "w", encoding="utf-8") as file:
 
     for record in results:
+        record = {
+            "ticket_id": record["ticket_id"],
+            "status": record["status"],
+            "attempts": record["attempts"],
+            "record": None if record["status"] == "manual_review" else {
+                "subscriber_id": record["subscriber_id"],
+                "category": record["category"],
+                "urgency": record["urgency"],
+                "wants_refund": record["wants_refund"]
+            }
+        }
         file.write(
             json.dumps(record, ensure_ascii=False) + "\n"
         )
@@ -385,3 +407,36 @@ print("Output file:", output_file)
 print("Mock API calls:", mock_llm._state["calls"])
 
 print("========================================")
+
+
+
+
+# Pydantic validation demonstrations
+print("\n========== PYDANTIC DEMONSTRATIONS ==========")
+
+for test_urgency, test_category in [
+    ("3", "billing"),
+    (9, "billing"),
+    (3, "refund")
+]:
+    try:
+        demo = TicketRecord(
+            subscriber_id=None,
+            category=test_category,
+            urgency=test_urgency,
+            wants_refund=False
+        )
+        print("Valid urgency:", demo.urgency)
+        print("Data type:", type(demo.urgency).__name__)
+    except ValidationError as error:
+        for item in error.errors():
+            print("Field:", item["loc"])
+            print("Error type:", item["type"])
+
+
+
+print("\n========== FIRST ATTEMPT FAILURES ==========")
+print("Non-JSON responses:", first_attempt_failures["non_json"])
+print("Schema errors:", first_attempt_failures["schema_error"])
+print("Total first-attempt failures:", sum(first_attempt_failures.values()))
+

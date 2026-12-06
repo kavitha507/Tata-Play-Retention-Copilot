@@ -1,4 +1,4 @@
-
+﻿
 
 import os
 import time
@@ -21,7 +21,9 @@ BASE_DELAY = 0.05
 MAX_RETRIES = 3
 
 
-def call_llm(messages, temp=0, max_tokens=300):
+def call_llm(messages, temperature=0.0, max_tokens=300):
+
+    """Call the chat API with rate-limit retries and optional live mode."""
 
     # Decide whether to use mock or live API
     mode = os.getenv("LLM_MODE", "mock").lower()
@@ -46,7 +48,7 @@ def call_llm(messages, temp=0, max_tokens=300):
     payload = {
         "model": MODEL,
         "messages": messages,
-        "temperature": temp,
+        "temperature": temperature,
         "max_tokens": max_tokens
     }
 
@@ -127,3 +129,4 @@ if __name__ == "__main__":
 
     print("\nLLM RESPONSE:")
     print(answer)
+

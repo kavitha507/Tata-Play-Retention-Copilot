@@ -62,3 +62,80 @@ results_df.to_csv(
 )
 
 print("\nSaved: outputs/kmeans_metrics.csv")
+
+# 7. New subscriber assignment using K=4
+
+import numpy as np
+
+kmeans_final = KMeans(
+    n_clusters=4,
+    n_init=10,
+    random_state=42
+)
+
+kmeans_final.fit(X_scaled)
+
+segment_names = {
+    0: "Budget / Moderate-Risk",
+    1: "Loyal Standard",
+    2: "Premium",
+    3: "At-Risk New"
+}
+
+new_subscriber = pd.DataFrame(
+    [[4, 15, 520]],
+    columns=features
+)
+
+new_scaled = scaler.transform(new_subscriber)
+
+# Calculate Euclidean distances manually
+
+distances = np.sqrt(
+    np.sum(
+        (kmeans_final.cluster_centers_ - new_scaled[0]) ** 2,
+        axis=1
+    )
+)
+
+distance_table = pd.DataFrame({
+    "segment_id": range(4),
+    "segment_name": [
+        segment_names[i] for i in range(4)
+    ],
+    "euclidean_distance": distances
+})
+
+manual_cluster = int(np.argmin(distances))
+
+predicted_cluster = int(
+    kmeans_final.predict(new_scaled)[0]
+)
+
+print("\nNEW SUBSCRIBER ASSIGNMENT")
+
+print("\nOriginal features:")
+print(new_subscriber.to_string(index=False))
+
+print("\nStandardized features:")
+print(new_scaled.round(4))
+
+print("\nStandardized cluster centroids:")
+print(kmeans_final.cluster_centers_.round(4))
+
+print("\nDISTANCE TO EACH CENTROID")
+print(distance_table.round(4).to_string(index=False))
+
+print("\nManual nearest cluster:", manual_cluster)
+print("KMeans predicted cluster:", predicted_cluster)
+print("Assigned segment:", segment_names[manual_cluster])
+
+assert manual_cluster == predicted_cluster
+
+distance_table.to_csv(
+    "outputs/new_subscriber_distances.csv",
+    index=False
+)
+
+print("Manual assignment verification: PASSED")
+print("NEW SUBSCRIBER ASSIGNMENT COMPLETED.")

@@ -1,61 +1,32 @@
-
+﻿
 from pathlib import Path
 import sys
-
 import pandas as pd
 
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnableLambda
-
-
-# --------------------------------------------------
-# 1. Project paths and imports
-# --------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
 sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from llm_client import call_llm
 import mock_llm
 
-
-# --------------------------------------------------
-# 2. Load datasets
-# --------------------------------------------------
-
+# Load datasets
 tickets = pd.read_csv(
-    PROJECT_ROOT / "data" / "raw" / "tickets.csv"
+    PROJECT_ROOT / "data/raw/tickets.csv"
 )
 
 examples = pd.read_csv(
-    PROJECT_ROOT / "data" / "raw" / "few_shot_examples.csv"
+    PROJECT_ROOT / "data/raw/few_shot_examples.csv"
 )
 
-# Remove rows with missing ticket text or category
-tickets = tickets.dropna(
-    subset=["text", "true_category"]
-).copy()
-
-# Clean ticket text
-tickets["text"] = tickets["text"].astype(str).str.strip()
-
-# Remove empty and unreadable tickets
+tickets = tickets.dropna(subset=["text", "true_category"])
 tickets = tickets[
-    (tickets["text"] != "") &
-    (tickets["text"] != "...")
+    tickets["text"].str.strip().isin(["", "..."]) == False
 ].copy()
 
 tickets = tickets.reset_index(drop=True)
-
-print("Total readable tickets:", len(tickets))
-
-
-# --------------------------------------------------
-# 3. Allowed categories
-# --------------------------------------------------
 
 CATEGORIES = [
     "billing",
@@ -65,289 +36,158 @@ CATEGORIES = [
 ]
 
 
-# --------------------------------------------------
-# 4. Connect LangChain with Mock LLM
-# --------------------------------------------------
-
 def mock_chat_model(prompt_value):
+    """Convert LangChain messages and call the LLM client."""
 
-    if hasattr(prompt_value, "to_messages"):
-        messages = prompt_value.to_messages()
-    else:
-        messages = prompt_value
+    role_mapping = {
+        "human": "user",
+        "ai": "assistant",
+        "system": "system"
+    }
 
-    message_list = []
-
-    for message in messages:
-
-        if isinstance(message, tuple):
-            role, content = message
-        else:
-            role = message.type
-            content = message.content
-
-        role_mapping = {
-            "human": "user",
-            "ai": "assistant",
-            "system": "system"
+    messages = [
+        {
+            "role": role_mapping[message.type],
+            "content": message.content
         }
+        for message in prompt_value.to_messages()
+    ]
 
-        role = role_mapping.get(role, role)
-
-        message_list.append({
-            "role": role,
-            "content": content
-        })
-
-    response = call_llm(
-        message_list,
-        temp=0,
-        max_tokens=100
-    )
-
-    return response
+    return call_llm(messages, temperature=0, max_tokens=100)
 
 
-# --------------------------------------------------
-# 5. Weak prompt
-# --------------------------------------------------
+# Weak prompt
+weak_system = "TICKET CLASSIFIER. Classify the ticket."
 
-weak_prompt = ChatPromptTemplate.from_messages([
-    (
-        "system",
-        """TICKET CLASSIFIER
-
-Classify this customer ticket.
-Return only the label."""
-    ),
-    (
-        "human",
-        "{ticket}"
-    )
-])
-
-
-# --------------------------------------------------
-# 6. Zero-shot prompt
-# --------------------------------------------------
-
-zero_shot_prompt = ChatPromptTemplate.from_messages([
-    (
-        "system",
-        """TICKET CLASSIFIER
+# Strong zero-shot prompt
+strong_system = """
+TICKET CLASSIFIER.
 
 You are a Tata Play customer support ticket classifier.
 
-Classify the customer complaint into exactly one category:
-
-billing
-signal
-plan_change
-cancellation
-
-Rules:
-- billing: payment, recharge, deduction, refund or money issues.
-- signal: no signal, picture, screen, set-top box or technical issues.
-- plan_change: upgrade, downgrade, pack or plan changes.
-- cancellation: closing, disconnecting or stopping the service.
-
-Return only the label.
-Do not explain your answer."""
-    ),
-    (
-        "human",
-        "Ticket: {ticket}"
-    )
-])
-
-
-# --------------------------------------------------
-# 7. Prepare few-shot examples
-# --------------------------------------------------
-
-example_text = ""
-
-for _, row in examples.iterrows():
-
-    example_text += (
-        f"Ticket: {row['text']}\n"
-        f"Label: {row['label']}\n"
-    )
-
-
-# --------------------------------------------------
-# 8. Few-shot prompt
-# --------------------------------------------------
-
-few_shot_prompt = ChatPromptTemplate.from_messages([
-    (
-        "system",
-        """TICKET CLASSIFIER
-
-You are a Tata Play customer support ticket classifier.
-
-Use these labelled examples:
-
-{examples}
-
-Classify the new customer ticket into exactly one category:
-
+Classify the ticket into exactly one of these four labels:
 billing
 signal
 plan_change
 cancellation
 
 Return only the label.
-Do not explain your answer."""
-    ),
-    (
-        "human",
-        "Ticket: {ticket}"
-    )
-])
+Do not create new labels.
+Do not explain your answer.
+"""
+
+# Few-shot examples
+example_text = "\n".join(
+    f"Ticket: {row['text']}\nLabel: {row['label']}"
+    for _, row in examples.iterrows()
+)
+
+few_shot_system = (
+    strong_system
+    + "\n\nLabelled examples:\n"
+    + example_text
+)
 
 
-# --------------------------------------------------
-# 9. Create LangChain chains
-# --------------------------------------------------
+def build_chain(system_prompt):
+    """Build a LangChain classification pipeline."""
 
-model = RunnableLambda(mock_chat_model)
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", system_prompt),
+        ("human", "{ticket}")
+    ])
 
-parser = StrOutputParser()
-
-weak_chain = weak_prompt | model | parser
-
-zero_shot_chain = zero_shot_prompt | model | parser
-
-few_shot_chain = few_shot_prompt | model | parser
+    return prompt | mock_chat_model | StrOutputParser()
 
 
-# --------------------------------------------------
-# 10. Classification function
-# --------------------------------------------------
+strategies = {
+    "weak": build_chain(weak_system),
+    "zero_shot": build_chain(strong_system),
+    "few_shot": build_chain(few_shot_system)
+}
 
-def classify(chain, ticket, examples_text=None):
+output = tickets[["ticket_id", "true_category"]].copy()
 
-    if examples_text is None:
+summary = []
 
-        result = chain.invoke({
-            "ticket": ticket
-        })
+print("Total readable tickets:", len(tickets))
 
-    else:
+# Run all three experiments
+for strategy, chain in strategies.items():
 
-        result = chain.invoke({
-            "ticket": ticket,
-            "examples": examples_text
-        })
-
-    return result.strip().lower()
-
-
-# --------------------------------------------------
-# 11. Run classification experiments
-# --------------------------------------------------
-
-results = []
-
-strategies = [
-    ("weak", weak_chain),
-    ("zero_shot", zero_shot_chain),
-    ("few_shot", few_shot_chain)
-]
-
-
-for strategy_name, chain in strategies:
-
-    print(f"\nRunning {strategy_name} classification...")
+    print(f"\nRunning {strategy} classification...")
 
     mock_llm.reset()
 
     predictions = []
 
-    for _, row in tickets.iterrows():
+    for ticket in tickets["text"]:
 
-        if strategy_name == "few_shot":
+        prediction = chain.invoke({
+            "ticket": ticket
+        }).strip().lower()
 
-            prediction = classify(
-                chain,
-                row["text"],
-                example_text
-            )
+        predictions.append(prediction)
 
-        else:
-
-            prediction = classify(
-                chain,
-                row["text"]
-            )
-
-        if prediction in CATEGORIES:
-            valid_prediction = prediction
-        else:
-            valid_prediction = None
-
-        predictions.append(valid_prediction)
-
-    # Count valid predictions
     valid_count = sum(
-        prediction is not None
+        prediction in CATEGORIES
         for prediction in predictions
     )
 
-    # Count correct predictions
     correct_count = sum(
         prediction == actual
         for prediction, actual in zip(
             predictions,
             tickets["true_category"]
         )
-        if prediction is not None
     )
 
-    # Calculate accuracy using all readable tickets
-    accuracy = (
-        correct_count / len(tickets) * 100
-        if len(tickets) > 0
-        else 0
-    )
+    accuracy = correct_count / len(tickets) * 100
 
-    results.append({
-        "strategy": strategy_name,
+    total_calls = mock_llm._state["calls"]
+    recovered_limits = total_calls - len(tickets)
+
+    summary.append({
+        "strategy": strategy,
         "total_tickets": len(tickets),
         "valid_predictions": valid_count,
         "correct_predictions": correct_count,
         "accuracy_percent": round(accuracy, 2),
-        "mock_api_calls": mock_llm._state["calls"]
+        "recovered_rate_limits": recovered_limits
     })
 
-    print("Valid predictions:", valid_count)
-    print("Correct predictions:", correct_count)
-    print("Accuracy:", round(accuracy, 2), "%")
-    print("Mock API calls:", mock_llm._state["calls"])
+    if strategy != "weak":
+        output[strategy] = predictions
 
-
-# --------------------------------------------------
-# 12. Save results
-# --------------------------------------------------
-
-results_df = pd.DataFrame(results)
-
+# Save individual ticket predictions
 output_dir = PROJECT_ROOT / "outputs"
 output_dir.mkdir(exist_ok=True)
 
-results_df.to_csv(
+output.to_csv(
     output_dir / "ticket_classification.csv",
     index=False
 )
 
-
-# --------------------------------------------------
-# 13. Display final results
-# --------------------------------------------------
+# Display experiment results
+summary_df = pd.DataFrame(summary)
 
 print("\nFINAL CLASSIFICATION RESULTS")
+print(summary_df.to_string(index=False))
 
-print(results_df.to_string(index=False))
+# Identify incorrect few-shot predictions
+wrong = output[
+    output["few_shot"] != output["true_category"]
+].merge(
+    tickets[["ticket_id", "text"]],
+    on="ticket_id"
+)
+
+print("\nINCORRECT FEW-SHOT PREDICTIONS")
+print(wrong.to_string(index=False))
+
+print("\nTotal incorrect:", len(wrong))
+print("Saved rows:", len(output))
+print("Saved columns:", output.columns.tolist())
 
 print("\nSaved to outputs/ticket_classification.csv")
+

@@ -1,4 +1,4 @@
-
+﻿
 import numpy as np
 import pandas as pd
 
@@ -54,9 +54,9 @@ models = {
     ),
 
     "Random Forest": RandomForestClassifier(
-        n_estimators=300,
-        max_depth=None,
-        max_features=9,
+        n_estimators=100,
+        max_depth=8,
+        max_features=5,
         random_state=42
     )
 }
@@ -66,7 +66,7 @@ FN_COST = 1200
 FP_COST = 300
 
 # Thresholds from 0.10 to 0.90
-thresholds = np.arange(0.10, 0.91, 0.05)
+thresholds = np.round(np.arange(0.10, 0.91, 0.05), 2)
 
 all_results = []
 
@@ -176,3 +176,4 @@ print("Validation cost: INR", int(best_overall["total_cost"]))
 
 print("\nSaved: outputs/threshold_results.csv")
 print("\nTEST DATA WAS NOT USED.")
+

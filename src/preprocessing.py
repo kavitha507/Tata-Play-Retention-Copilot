@@ -131,3 +131,37 @@ if __name__ == "__main__":
     print("Training mean tenure:", scaler.mean_[tenure_index])
 
     print("\nAll preprocessing fitted using training data only.")
+
+    # Compare training and full-data statistics
+    print("\nFull dataset mean tenure:",
+          df["tenure_months"].mean())
+
+    # Confirm that preprocessing removes missing values
+    import numpy as np
+
+    for name, matrix in [
+        ("Training", X_train_processed),
+        ("Validation", X_val_processed),
+        ("Test", X_test_processed)
+    ]:
+        values = (
+            matrix.toarray()
+            if hasattr(matrix, "toarray")
+            else matrix
+        )
+
+        missing = int(np.isnan(values).sum())
+
+        print(f"{name} missing values after preprocessing: {missing}")
+
+        assert missing == 0
+
+    # Majority-class validation baseline
+    baseline_accuracy = (y_val == 0).mean()
+
+    print("\nMajority-class baseline accuracy:",
+          round(baseline_accuracy, 4))
+
+    print("Majority-class baseline F1: 0.0")
+
+    print("\nPREPROCESSING CHECKS PASSED.")
