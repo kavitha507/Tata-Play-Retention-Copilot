@@ -1,0 +1,4 @@
+strategy,total_tickets,valid_predictions,correct_predictions,accuracy_percent,mock_api_calls
+weak,146,146,123,84.25,164
+zero_shot,146,146,123,84.25,164
+few_shot,146,146,142,97.26,164

@@ -1,0 +1,11 @@
+seed,model,hours_coefficient
+0,Linear Regression,-8.71962902691675
+0,Ridge alpha=30,12.530571837631747
+1,Linear Regression,-4.227200546372217
+1,Ridge alpha=30,13.681132005721542
+2,Linear Regression,-7.327527682601897
+2,Ridge alpha=30,12.558786000274255
+3,Linear Regression,-0.0932276761348021
+3,Ridge alpha=30,15.904190213378955
+4,Linear Regression,-6.304087118549518
+4,Ridge alpha=30,12.978544679938906
